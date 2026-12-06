@@ -1,7 +1,7 @@
 # Who Wrote This? Attributing Text to Humans and Five LLM Families
 
 **The Turing Detectives** · CAP 5610 Machine Learning · University of Central Florida · Fall 2026
-Instructor: Dr. Mengxin Zheng · Team: Vedith Reddy Kommula, Shresta Reddy Saireddy
+Instructor: Dr. Mengxin Zheng · Team: Vedith Reddy Kommula, Shreshta Reddy Saireddy
 
 ![Python 3.11](https://img.shields.io/badge/python-3.11-blue)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.x-ee4c2c)
@@ -347,7 +347,7 @@ taught by Dr. Mengxin Zheng.
 | Member | Contributions |
 |---|---|
 | Vedith Reddy Kommula | MLP on TF-IDF and DistilBERT (build, train, tune); TF-IDF features; shared, resumable training loop; Llama 2 paraphrase experiment on the Newton cluster |
-| Shresta Reddy Saireddy | TextCNN and BiLSTM (build, train, tune); word vocabulary and encoding; shared evaluation code |
+| Shreshta Reddy Saireddy | TextCNN and BiLSTM (build, train, tune); word vocabulary and encoding; shared evaluation code |
 | Both | Data pipeline (download, cleaning, sampling, group splits), final test evaluation, analysis and figures, presentation and report |
 
 The data comes from the RAID benchmark:
