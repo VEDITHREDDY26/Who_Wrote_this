@@ -14,7 +14,8 @@ language models? This project frames the question as **six-way authorship attrib
 architectures under one controlled protocol: an **MLP on TF-IDF features**, a **TextCNN**, a
 **BiLSTM** and a fine-tuned **DistilBERT**. Every model sees the same data, the same frozen splits, the
 same class weights, the same random seed and the same evaluation code, so the differences
-between them come from the architectures alone.
+between them come from the models themselves (architecture, input representation and, for
+DistilBERT, pretraining).
 
 ## Contents
 
@@ -23,11 +24,12 @@ between them come from the architectures alone.
 - [Task and data](#task-and-data)
 - [Models](#models)
 - [Experimental protocol](#experimental-protocol)
+- [Paraphrase experiment](#paraphrase-experiment)
 - [Reproducing the results](#reproducing-the-results)
 - [Repository layout](#repository-layout)
 - [Engineering notes](#engineering-notes)
 - [Limitations and future work](#limitations-and-future-work)
-- [Acknowledgments](#acknowledgments)
+- [Team, contributions and acknowledgments](#team-contributions-and-acknowledgments)
 
 ## Key results
 
@@ -36,11 +38,11 @@ after all tuning had finished. Validation scores agree with the test scores to w
 
 | Model | Test macro-F1 | Accuracy | Human FPR ↓ | Human-vs-AI AUC | Parameters | Training time |
 |---|---:|---:|---:|---:|---:|---:|
-| **DistilBERT (fine-tuned)** | **0.822** | **0.830** | 0.350 | **0.991** | 65.8 M | 9 min (A100 GPU) |
-| MLP on TF-IDF | 0.784 | 0.791 | **0.253** | 0.979 | 10.3 M | 11 min (laptop) |
-| BiLSTM | 0.719 | 0.727 | 0.324 | 0.963 | 7.2 M | 140 min |
-| TextCNN | 0.663 | 0.674 | 0.407 | 0.946 | 6.6 M | 14 min |
-| Length-only baseline | 0.191 | 0.230 | 0.747 | 0.582 | 24 | 4 s |
+| **DistilBERT (fine-tuned)** | **0.822** | **0.830** | 0.350 | **0.991** | 65.8 M | 9 min (Colab GPU) |
+| MLP on TF-IDF | 0.784 | 0.791 | **0.253** | 0.979 | 10.3 M | 11 min (laptop GPU, MPS) |
+| BiLSTM | 0.719 | 0.727 | 0.324 | 0.964 | 7.2 M | 140 min (laptop GPU, MPS) |
+| TextCNN | 0.663 | 0.674 | 0.407 | 0.946 | 6.6 M | 14 min (laptop GPU, MPS) |
+| Length-only baseline | 0.191 | 0.230 | 0.747 | 0.582 | 24 | 6 s |
 
 *Macro-F1 averages the F1 of the six classes, so every author counts equally regardless of
 class size. Human FPR is the share of human-written texts that a model attributes to any AI
@@ -53,8 +55,9 @@ score 1 − P(Human).*
 
 ## Findings
 
-1. **Pretrained language understanding wins.** Fine-tuned DistilBERT is the strongest model
-   on every class and every domain, at 0.822 macro-F1.
+1. **The pretrained model is strongest.** Fine-tuned DistilBERT is the strongest model
+   on every class and in seven of the eight domains, at 0.822 macro-F1 (on recipes the MLP is
+   marginally ahead, 0.911 vs 0.909).
 2. **A simple model comes close.** The MLP on word and character n-grams reaches 95% of
    DistilBERT's score with one-sixth of the parameters, trains on a laptop, and wrongly flags
    the fewest human texts as AI (25% vs 35%).
@@ -62,14 +65,19 @@ score 1 − P(Human).*
    (F1 0.93), while Human and Mistral are the hardest classes. Most confusions happen among
    Mistral, MPT and GPT, and missed human texts are most often mistaken for Cohere.
 4. **As a plain AI detector, every model ranks texts well** (AUC 0.95–0.99). The high human
-   false-positive rate comes from the six-way decision rule, not from weak scores: a stricter
-   threshold would accuse far fewer people.
+   false-positive rate comes from the six-way decision rule, not from weak scores. In a post-hoc
+   analysis of the saved predictions, a human-vs-AI cut-off chosen on the validation set lowers
+   DistilBERT's test human false-positive rate from 35% to 6% while it still catches 97% of AI
+   texts.
 5. **The domain matters.** Recipes and reviews are easiest (DistilBERT macro-F1 up to 0.91),
    while news and Wikipedia are hardest (0.73–0.77).
-6. **The choice of architecture matters more than tuning.** Hyperparameter search moved
-   validation macro-F1 by at most 4 points within a model; the architecture moved it by 16.
+6. **The choice of model matters more than tuning.** Hyperparameter search moved
+   validation macro-F1 by at most 4 points within a model; the choice of model moved it by 16.
 7. **The models make different mistakes.** Any two models share only 30–39% of their
    errors, which suggests that an ensemble could improve on the best single model.
+8. **A rewrite by another model hides the author.** When Llama 2 paraphrases GPT texts, the
+   models stop naming GPT but mostly do not name Llama either (see
+   [Paraphrase experiment](#paraphrase-experiment)).
 
 <p align="center">
   <img src="assets/12_per_class_f1_heatmap.png" width="780" alt="Test F1 per class and model">
@@ -147,7 +155,8 @@ the same **balanced class weights**, computed once from the training split.
   splits, the shared class weights and a single `evaluate()` implementation.
 - **Model selection on validation macro-F1 only.** Each model keeps its best epoch by
   validation macro-F1, with early stopping. Hyperparameters were tuned on the validation set
-  (5–8 runs per model: learning rate, dropout, width, epochs).
+  with a small grid of named runs, mostly one change at a time (4–7 configurations per model:
+  learning rate, dropout, width, depth, embedding size, epochs).
 - **The test set is used once.** The test split cannot be loaded during training or tuning;
   only `src/final_test.py`, behind an explicit flag, may read it. Before scoring test, it
   reloads every checkpoint and checks that it reproduces its saved validation score, then
@@ -155,7 +164,41 @@ the same **balanced class weights**, computed once from the training split.
 - **Metrics.** Macro-F1 (primary), accuracy, per-class precision/recall/F1, confusion matrix,
   human false-positive rate, log loss, calibration error, training time and parameter count.
 
+## Paraphrase experiment
+
+A follow-up question from the proposal: if a text written by one model is rewritten by Llama,
+which author do the classifiers name? We took 600 GPT texts from the **validation** split (the
+test split stays used once), plus two controls, 300 Llama texts and 300 human texts, stratified
+by domain and cut to at most 200 words. Llama 2 70B Chat (`meta-llama/Llama-2-70b-chat-hf`)
+rewrote each passage with greedy decoding on UCF's Newton cluster, and the four final models
+scored the original and the rewrite of every passage. 1,196 of the 1,200 rewrites were usable.
+
+| Share of passages named … (DistilBERT) | Original | Llama rewrite |
+|---|---:|---:|
+| GPT texts named GPT | 0.826 | 0.377 |
+| GPT texts named Llama | 0.015 | 0.060 |
+| Llama texts named Llama (control) | 0.789 | 0.431 |
+| Human texts named Human | 0.690 | 0.033 |
+
+A rewrite mostly erases the original author's signal without putting Llama's in its place:
+rewritten GPT texts move to the other AI families, and only 3% of the human texts polished by
+Llama are still called human. The MLP, BiLSTM and TextCNN show the same pattern (after the
+rewrite they name GPT for 36–41% of the GPT texts and still call 16–21% of the human texts human).
+
 ## Reproducing the results
+
+### Requirements
+
+- **Python 3.11** on macOS or Linux. All dependencies are pip packages (`requirements.txt`;
+  the exact versions we used are in `requirements-lock.txt`).
+- **Hardware.** Everything except DistilBERT and the paraphrase generation runs on a laptop
+  (CPU or Apple MPS); we trained the MLP, TextCNN and BiLSTM on an Apple-silicon laptop GPU.
+  DistilBERT needs a CUDA GPU (we used Google Colab). The device is picked automatically
+  (CUDA > MPS > CPU); set `TD_DEVICE=cpu` to force one.
+- **Disk.** About 0.8 GB for the raw RAID CSV, 1.8 GB for the splits and cached features and
+  2.6 GB for the checkpoints of all runs.
+- **Not included.** This repository contains code only: no dataset, no splits, no model
+  weights and no results. Step 2 downloads the data; the later steps recreate everything else.
 
 ### 1. Install
 
@@ -179,23 +222,49 @@ python -m src.data.build_splits          # cleaning, sampling, frozen group spli
 ```bash
 python -m src.train --model mlp          # also: cnn, lstm, transformer
 python -m src.train --model mlp --subset 2000 --max-epochs 1    # quick smoke test
-python -m src.tune  --model transformer  # validation sweep from `tuning:` in the config
+python -m src.tune  --model transformer  # DistilBERT grid from `tuning:` in the config
+python -m src.train --model cnn --config my_config.yaml --run-name d05   # one tuning variant
 python -m src.baselines.length_baseline
 ```
 
-Every run can be stopped at any moment (Ctrl+C, a lost Colab session, a SLURM time limit).
-Rerunning the same command resumes from the last checkpoint.
+The MLP, TextCNN and BiLSTM sweeps were run as single training runs with a copy of the config
+that changes one setting, each under its own `--run-name`; their scores are in
+`results/tuning/`. Every run can be stopped at any moment (Ctrl+C, a lost Colab session, a
+SLURM time limit). Rerunning the same command resumes from the last checkpoint.
 
 ### 4. Evaluate on the test set, once
 
 ```bash
-python -m src.final_test --i-understand-this-uses-the-test-set
+python -m src.final_test --i-understand-this-uses-the-test-set \
+    --run mlp=default cnn=default lstm=default transformer=default
 ```
+
+`--run` names the run to score for each model. The `default` runs from step 3 use the tuned
+settings, which are the defaults in `configs/config.yaml`.
 
 ### 5. Figures and tables
 
 ```bash
 python -m src.analysis.figures           # results/figures/ (PNG + PDF), results/tables/ (CSV)
+```
+
+### 6. Paraphrase experiment (optional, needs large GPUs)
+
+```bash
+python -m src.experiments.paraphrase sample        # validation passages -> results/paraphrase/
+bash scripts/newton/setup_env.sh                   # on the cluster: env, Hugging Face login, Llama 2 download
+sbatch scripts/newton/paraphrase.slurm             # Llama 2 70B Chat rewrites (2x H100 80 GB, resumable)
+python -m src.experiments.paraphrase_eval          # score originals and rewrites with the four models
+```
+
+Generation needs a Hugging Face account with access to Llama 2 and about 130 GB for the model
+weights. If the job stops, submit it again: finished batches are kept.
+
+### 7. Tests and lint
+
+```bash
+python -m pytest                         # 169 tests
+ruff check .
 ```
 
 ### Where to run
@@ -204,11 +273,11 @@ python -m src.analysis.figures           # results/figures/ (PNG + PDF), results
 |---|---|
 | Laptop (CPU / Apple MPS) | MLP, smoke tests, final evaluation, figures |
 | Google Colab (GPU) | DistilBERT fine-tuning: `notebooks/00_colab_setup.ipynb` keeps data and checkpoints on Google Drive and restarts training automatically after a disconnect |
-| SLURM cluster (CUDA) | Job template in `scripts/newton/train.slurm` |
+| UCF Newton cluster (SLURM, CUDA) | Paraphrase generation with Llama 2 70B Chat: `scripts/newton/` (setup, environment and job scripts) |
 
 All paths come from `configs/config.yaml` and can be overridden with environment variables
-(`TD_DATA_DIR`, `TD_SPLITS_DIR`, `TD_CHECKPOINT_DIR`, `TD_RESULTS_DIR`, `TD_CONFIG`,
-`TD_DEVICE`, `TD_SEED`). Run `python -m src.config` to print the resolved settings.
+(`TD_ROOT`, `TD_CONFIG`, `TD_DATA_DIR`, `TD_RAW_DIR`, `TD_SPLITS_DIR`, `TD_CHECKPOINT_DIR`,
+`TD_RESULTS_DIR`, `TD_DEVICE`, `TD_SEED`). Run `python -m src.config` to print the resolved settings.
 
 ## Repository layout
 
@@ -224,10 +293,11 @@ src/
   evaluate.py              the single evaluation function shared by all models
   final_test.py            one-time test-set evaluation with reproducibility checks
   baselines/               length-only baseline
+  experiments/             paraphrase experiment: Llama rewrites and their scoring
   analysis/                report figures and tables from the saved results
   utils/                   atomic file writes, seeding, logging
 notebooks/                 Colab training notebook
-scripts/                   environment check, SLURM template
+scripts/                   environment check; newton/: cluster setup and paraphrase job
 tests/                     pytest suite
 ```
 
@@ -245,31 +315,40 @@ Data, checkpoints and results are not tracked in git.
   file and atomically renamed, so an interruption never leaves a corrupted file.
 - **Reproducible.** Fixed seeds, frozen split fingerprints, cached features keyed by data and
   settings, and pinned dependencies (`requirements-lock.txt`).
-- **Tested.** Over 150 pytest tests cover data handling, features, every model, training and
+- **Tested.** 169 pytest tests cover data handling, features, every model, training and
   resumption, tuning, the final evaluation and the figures. The codebase is linted with
   `ruff` (`python -m pytest`, `ruff check .`).
 
 ## Limitations and future work
 
-- **Clean text only.** We use RAID's non-attacked split. Robustness to paraphrasing,
-  homoglyphs and the other adversarial attacks in RAID is untested.
-- **Truncation.** DistilBERT, the CNN and the LSTM read only the first 256 tokens, which hurts
-  them on texts longer than about 400 words, where the TF-IDF MLP (which sees the whole text)
-  overtakes DistilBERT.
+- **Clean text only.** We use RAID's non-attacked split. The adversarial attacks in RAID
+  (homoglyphs, misspellings and others) are untested, and paraphrasing was tested with a single
+  rewriter (Llama 2 70B Chat) on 1,196 validation passages.
+- **Truncation.** DistilBERT, the TextCNN and the BiLSTM read only the first 256 tokens. On texts
+  of 400 or more words, the TF-IDF MLP (which sees the whole text) overtakes DistilBERT, which
+  is consistent with truncation costing accuracy.
 - **Human false positives.** With the default decision rule, the best model attributes 35% of
   human texts to an AI family. A detector meant for real use needs a threshold calibrated for
-  a low false-accusation rate; the ROC analysis shows that this is achievable.
-- **Calibration.** All models are overconfident (expected calibration error 0.08–0.18);
-  temperature scaling would make their probabilities more trustworthy.
+  a low false-accusation rate; a cut-off chosen on validation brings it to 6% on test.
+- **Calibration.** All models are overconfident (expected calibration error 0.08–0.18). In a
+  post-hoc analysis, one temperature per model fitted on the validation split lowers test ECE to
+  0.005–0.019 without changing any prediction.
+- **Seeds.** DistilBERT and the BiLSTM were trained with one seed. For the MLP and TextCNN, two
+  extra seeds (`TD_SEED=1` and `TD_SEED=2` with `--run-name seed1|seed2`, validation only) moved
+  validation macro-F1 by 0.0003 and 0.008, so differences under about 0.01 are noise.
 - **Next steps.** Ensembles (the models' errors overlap little), larger encoders such as
   RoBERTa, longer context windows, and evaluation on unseen generators and domains.
 
-## Acknowledgments
+## Team, contributions and acknowledgments
 
 This project was completed for CAP 5610 Machine Learning at the University of Central Florida,
-taught by Dr. Mengxin Zheng. Work was divided as follows: Vedith Reddy Kommula built the MLP
-and DistilBERT models, and Shresta Reddy Saireddy built the TextCNN and BiLSTM models. The data
-pipeline, evaluation and analysis are shared.
+taught by Dr. Mengxin Zheng.
+
+| Member | Contributions |
+|---|---|
+| Vedith Reddy Kommula | MLP on TF-IDF and DistilBERT (build, train, tune); TF-IDF features; shared, resumable training loop; Llama 2 paraphrase experiment on the Newton cluster |
+| Shresta Reddy Saireddy | TextCNN and BiLSTM (build, train, tune); word vocabulary and encoding; shared evaluation code |
+| Both | Data pipeline (download, cleaning, sampling, group splits), final test evaluation, analysis and figures, presentation and report |
 
 The data comes from the RAID benchmark:
 
